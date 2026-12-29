@@ -1,7 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   ArrowLeft,
-  Check,
   CheckCircle2,
   Copy,
   Info,
@@ -11,14 +10,13 @@ import {
   Trash2,
   Upload,
 } from 'lucide-react';
-import { PaymentProviderLogo } from './PaymentProviderLogo';
+import { PaymentProviderLogo, PAYMENT_PROVIDER_LABELS } from './PaymentProviderLogo';
 import { getTranslator } from '../i18n/translations';
 import { compressPaymentScreenshot } from '../utils/imageUpload';
 import {
   calculateTaskRewardBdt,
   FIXED_TASK_REWARD_RATE_PCT,
   inferPaymentProvider,
-  PAYMENT_PROVIDERS,
   toBasePaymentMethod,
 } from '../utils/taskReward';
 import type {
@@ -39,7 +37,7 @@ interface Props {
   onSubmitOrder: (payload: {
     task: MarketTaskItem;
     paymentMethod: PaymentProvider;
-    senderNumber: string;
+    senderNumber?: string;
     receiverNumber: string;
     txRef: string;
     screenshotDataUrl?: string;
@@ -56,7 +54,10 @@ export const PurchaseOrderPaymentView: React.FC<Props> = ({
   onSubmitOrder,
 }) => {
   const t = getTranslator(lang);
-  const taskProvider = toBasePaymentMethod(inferPaymentProvider(task));
+  // Automatically match the payment method & receiver number to the clicked task's logo/provider
+  const fullProvider = inferPaymentProvider(task);
+  const selectedMethod: PaymentProvider = toBasePaymentMethod(fullProvider);
+  const providerDisplayName = PAYMENT_PROVIDER_LABELS[fullProvider];
   const rewardBdt = calculateTaskRewardBdt(task.taskAmountBdt);
 
   const methodEnabled: Record<PaymentProvider, boolean> = useMemo(
@@ -68,57 +69,51 @@ export const PurchaseOrderPaymentView: React.FC<Props> = ({
     [settings.bkashEnabled, settings.nagadEnabled, settings.upayEnabled]
   );
 
-  // Build active receiving numbers per provider (prefers admin /paymentNumbers, falls back to settings)
-  const activeNumbersByMethod: Record<PaymentProvider, PaymentNumberItem[]> = useMemo(() => {
-    const build = (method: PaymentProvider, fallbackNum?: string): PaymentNumberItem[] => {
-      const custom = paymentNumbers
-        .filter((n) => n.method === method && n.active)
-        .sort((a, b) => (a.sortOrder ?? 99) - (b.sortOrder ?? 99));
-      if (custom.length > 0) return custom;
-      if (fallbackNum?.trim()) {
-        return [
-          {
-            id: `default_${method}`,
-            method,
-            number: fallbackNum.trim(),
-            label: 'Official',
-            instructions: settings.depositInstructions,
-            active: true,
-            sortOrder: 1,
-          },
-        ];
-      }
-      return [];
-    };
+  const isEnabled = methodEnabled[selectedMethod];
 
-    return {
-      bkash: build('bkash', settings.merchantBkash),
-      nagad: build('nagad', settings.merchantNagad),
-      upay: build('upay', settings.merchantUpay),
-    };
+  // Build active receiving numbers strictly for the task's provider (prefers admin /paymentNumbers, falls back to settings)
+  const methodNumbers: PaymentNumberItem[] = useMemo(() => {
+    const custom = paymentNumbers
+      .filter((n) => n.method === selectedMethod && n.active)
+      .sort((a, b) => (a.sortOrder ?? 99) - (b.sortOrder ?? 99));
+    if (custom.length > 0) return custom;
+
+    const fallbackNum =
+      selectedMethod === 'bkash'
+        ? settings.merchantBkash
+        : selectedMethod === 'nagad'
+          ? settings.merchantNagad
+          : settings.merchantUpay;
+
+    if (fallbackNum?.trim()) {
+      return [
+        {
+          id: `default_${selectedMethod}`,
+          method: selectedMethod,
+          number: fallbackNum.trim(),
+          label: 'Official',
+          instructions: settings.depositInstructions,
+          active: true,
+          sortOrder: 1,
+        },
+      ];
+    }
+    return [];
   }, [
     paymentNumbers,
+    selectedMethod,
     settings.merchantBkash,
     settings.merchantNagad,
     settings.merchantUpay,
     settings.depositInstructions,
   ]);
 
-  const [selectedMethod, setSelectedMethod] = useState<PaymentProvider>(() => {
-    if (methodEnabled[taskProvider]) return taskProvider;
-    const firstEnabled = PAYMENT_PROVIDERS.find((p) => methodEnabled[p.key]);
-    return firstEnabled ? firstEnabled.key : 'bkash';
-  });
-
   const [selectedReceiverId, setSelectedReceiverId] = useState<string>('');
-  const [senderNumber, setSenderNumber] = useState('');
   const [txRef, setTxRef] = useState('');
   const [screenshotDataUrl, setScreenshotDataUrl] = useState<string>('');
   const [uploading, setUploading] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
-
-  const methodNumbers = activeNumbersByMethod[selectedMethod];
 
   useEffect(() => {
     if (methodNumbers.length > 0) {
@@ -134,8 +129,9 @@ export const PurchaseOrderPaymentView: React.FC<Props> = ({
 
   const instructionsText =
     chosenReceiver?.instructions?.trim() ||
-    settings.depositInstructions?.trim() ||
-    'Send Money to the official payment number above, enter your sender number & Transaction ID (TrxID), and submit for admin verification.';
+    (lang === 'bn'
+      ? `উপরের ${providerDisplayName} নাম্বারে সঠিক টাকা (৳${task.taskAmountBdt.toLocaleString('en-BD')}) পাঠিয়ে নিচে ট্রানজেকশন আইডি (TrxID) ও স্ক্রিনশট দিয়ে সাবমিট করুন।`
+      : `Send the exact BDT amount (৳${task.taskAmountBdt.toLocaleString('en-BD')}) to the ${providerDisplayName} number above, then enter the Transaction ID (TrxID) and upload a screenshot.`);
 
   const handleUploadScreenshot = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -157,18 +153,17 @@ export const PurchaseOrderPaymentView: React.FC<Props> = ({
     e.preventDefault();
     setErrorMsg(null);
 
-    if (!methodEnabled[selectedMethod]) {
+    if (!isEnabled) {
       setErrorMsg(t('noMethodsEnabledNotice'));
-      return;
-    }
-    const cleanSender = senderNumber.trim();
-    if (cleanSender.length < 4) {
-      setErrorMsg('Please enter your sender payment number.');
       return;
     }
     const cleanTx = txRef.trim();
     if (cleanTx.length < 3) {
-      setErrorMsg('Please enter the exact Transaction ID (TrxID).');
+      setErrorMsg(
+        lang === 'bn'
+          ? 'সঠিক ট্রানজেকশন আইডি (TrxID) লিখুন।'
+          : 'Please enter the exact Transaction ID (TrxID).'
+      );
       return;
     }
 
@@ -177,7 +172,6 @@ export const PurchaseOrderPaymentView: React.FC<Props> = ({
       await onSubmitOrder({
         task,
         paymentMethod: selectedMethod,
-        senderNumber: cleanSender,
         receiverNumber: chosenReceiver?.number || '',
         txRef: cleanTx,
         screenshotDataUrl: screenshotDataUrl || undefined,
@@ -188,8 +182,6 @@ export const PurchaseOrderPaymentView: React.FC<Props> = ({
       setSubmitting(false);
     }
   };
-
-  const anyEnabled = methodEnabled.bkash || methodEnabled.nagad || methodEnabled.upay;
 
   return (
     <div className="animate-fp-enter space-y-5 max-w-3xl mx-auto">
@@ -213,10 +205,10 @@ export const PurchaseOrderPaymentView: React.FC<Props> = ({
       <section className="fp-balance-card rounded-[24px] p-5 text-white">
         <div className="flex flex-wrap items-center justify-between gap-4">
           <div className="flex items-center gap-3.5 min-w-0">
-            <PaymentProviderLogo provider={taskProvider} size="lg" />
+            <PaymentProviderLogo provider={fullProvider} size="lg" />
             <div className="min-w-0">
               <p className="text-[11px] font-bold uppercase tracking-wider text-emerald-200">
-                Purchase Order
+                Purchase Order · {providerDisplayName}
               </p>
               <h1 className="font-display text-lg sm:text-xl font-extrabold truncate">
                 {task.name}
@@ -244,75 +236,27 @@ export const PurchaseOrderPaymentView: React.FC<Props> = ({
         </div>
       </section>
 
-      {/* Step 1: Select Payment Method (EXACTLY THREE: bKash, Nagad, Upay) */}
-      <section className="fp-surface-card p-5 space-y-3.5 border border-emerald-100/70">
-        <div>
-          <h2 className="font-display text-base font-extrabold text-[#064E3B]">
-            1. {t('selectPaymentMethodTitle')}
-          </h2>
-          <p className="text-xs text-slate-500">{t('selectPaymentMethodSub')}</p>
+      {!isEnabled ? (
+        <div className="fp-surface-card p-5 border border-amber-200 bg-amber-50 flex items-center gap-2.5 text-xs font-semibold text-amber-800">
+          <ShieldAlert className="h-4.5 w-4.5 shrink-0" />
+          <span>{t('noMethodsEnabledNotice')}</span>
         </div>
-
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-          {PAYMENT_PROVIDERS.map((provider) => {
-            const isSelected = selectedMethod === provider.key;
-            const enabled = methodEnabled[provider.key];
-            return (
-              <button
-                key={provider.key}
-                type="button"
-                disabled={!enabled}
-                onClick={() => setSelectedMethod(provider.key)}
-                className={`relative flex sm:flex-col items-center gap-3 rounded-2xl border-2 p-4 text-left sm:text-center transition-all active:scale-[0.98] ${
-                  !enabled
-                    ? 'border-slate-200 bg-slate-50 opacity-55 cursor-not-allowed'
-                    : isSelected
-                      ? `${provider.border} ${provider.softBg} shadow-md`
-                      : 'border-slate-200/80 bg-white hover:border-slate-300 hover:shadow-sm'
-                }`}
-              >
-                {isSelected && enabled && (
-                  <span
-                    className="absolute right-2.5 top-2.5 flex h-5 w-5 items-center justify-center rounded-full text-white shadow-xs"
-                    style={{ backgroundColor: provider.color }}
-                  >
-                    <Check className="h-3 w-3 stroke-[3]" />
-                  </span>
-                )}
-                <PaymentProviderLogo provider={provider.key} size="md" />
-                <div className="min-w-0">
-                  <p className="font-display text-sm font-extrabold text-[#0E2419]">
-                    {lang === 'bn' ? provider.nameBn : provider.name}
-                  </p>
-                  <p className="text-[11px] font-semibold text-slate-500">
-                    {enabled ? t('methodEnabledLabel') : t('methodDisabledLabel')}
-                  </p>
-                </div>
-              </button>
-            );
-          })}
-        </div>
-
-        {!anyEnabled && (
-          <div className="rounded-2xl bg-amber-50 border border-amber-200 p-3 flex items-center gap-2 text-xs font-semibold text-amber-800">
-            <ShieldAlert className="h-4 w-4 shrink-0" />
-            <span>{t('noMethodsEnabledNotice')}</span>
-          </div>
-        )}
-      </section>
-
-      {/* Step 2 & 3: Payment Instructions + Proof Form */}
-      {anyEnabled && (
-        <form onSubmit={handleSubmit} className="fp-surface-card p-5 space-y-5 border border-emerald-100/70">
-          {/* Receiver Payment Number */}
+      ) : (
+        <form
+          onSubmit={handleSubmit}
+          className="fp-surface-card p-5 space-y-5 border border-emerald-100/70"
+        >
+          {/* Step 1: Auto-matched Receiver Number */}
           <div className="space-y-2.5">
             <h2 className="font-display text-base font-extrabold text-[#064E3B]">
-              2. {t('receiverNumberLabel')} ({selectedMethod.toUpperCase()})
+              1. {t('receiverNumberLabel')} ({providerDisplayName.toUpperCase()})
             </h2>
 
             {methodNumbers.length === 0 ? (
               <div className="rounded-2xl bg-amber-50 border border-amber-200 px-4 py-3 text-xs font-semibold text-amber-800">
-                No active {selectedMethod.toUpperCase()} number is configured yet. Please contact support or ask Admin to add one in Payment Settings.
+                {lang === 'bn'
+                  ? `এই মুহূর্তে কোনো ${providerDisplayName} নাম্বার সেট করা নেই। অ্যাডমিনকে Payment Settings থেকে নাম্বার যোগ করতে বলুন।`
+                  : `No active ${providerDisplayName} number is configured yet. Please contact support or ask Admin to add one in Payment Settings.`}
               </div>
             ) : (
               <div className="space-y-2">
@@ -329,7 +273,7 @@ export const PurchaseOrderPaymentView: React.FC<Props> = ({
                       }`}
                     >
                       <div className="flex items-center gap-3 min-w-0">
-                        <PaymentProviderLogo provider={selectedMethod} size="sm" />
+                        <PaymentProviderLogo provider={fullProvider} size="sm" />
                         <div className="min-w-0">
                           <p className="text-[11px] font-bold text-slate-500 uppercase">
                             {num.label || 'Official Account'}
@@ -344,7 +288,10 @@ export const PurchaseOrderPaymentView: React.FC<Props> = ({
                         type="button"
                         onClick={(e) => {
                           e.stopPropagation();
-                          onCopy(num.number, `${selectedMethod.toUpperCase()} ${t('receiverNumberLabel')}`);
+                          onCopy(
+                            num.number,
+                            `${providerDisplayName} ${t('receiverNumberLabel')}`
+                          );
                         }}
                         className="inline-flex items-center gap-1.5 rounded-xl bg-white px-3 py-2 text-xs font-bold text-emerald-700 shadow-xs ring-1 ring-emerald-200 hover:bg-emerald-50 shrink-0"
                       >
@@ -363,42 +310,25 @@ export const PurchaseOrderPaymentView: React.FC<Props> = ({
             </div>
           </div>
 
-          {/* Sender Number, TrxID & Screenshot */}
+          {/* Step 2: Transaction ID & Screenshot Only */}
           <div className="space-y-4 pt-2 border-t border-slate-100">
             <h2 className="font-display text-base font-extrabold text-[#064E3B]">
-              3. Payment Proof Details
+              2. {lang === 'bn' ? 'পেমেন্ট প্রুফ (TrxID ও স্ক্রিনশট)' : 'Payment Proof Details'}
             </h2>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-              <div>
-                <label className="block text-xs font-bold text-slate-700 mb-1.5">
-                  {t('senderNumberLabel')} ({selectedMethod.toUpperCase()})
-                </label>
-                <input
-                  type="tel"
-                  required
-                  maxLength={32}
-                  value={senderNumber}
-                  onChange={(e) => setSenderNumber(e.target.value)}
-                  placeholder="01XXXXXXXXX"
-                  className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-3 font-mono text-sm font-bold focus:border-emerald-500 focus:bg-white focus:outline-none focus:ring-2 focus:ring-emerald-200"
-                />
-              </div>
-
-              <div>
-                <label className="block text-xs font-bold text-slate-700 mb-1.5">
-                  {t('txIdLabel')} (TrxID)
-                </label>
-                <input
-                  type="text"
-                  required
-                  maxLength={64}
-                  value={txRef}
-                  onChange={(e) => setTxRef(e.target.value.toUpperCase())}
-                  placeholder="e.g. BL78H92K1X"
-                  className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-3 font-mono text-sm font-bold uppercase focus:border-emerald-500 focus:bg-white focus:outline-none focus:ring-2 focus:ring-emerald-200"
-                />
-              </div>
+            <div>
+              <label className="block text-xs font-bold text-slate-700 mb-1.5">
+                {t('txIdLabel')} (TrxID)
+              </label>
+              <input
+                type="text"
+                required
+                maxLength={64}
+                value={txRef}
+                onChange={(e) => setTxRef(e.target.value.toUpperCase())}
+                placeholder="e.g. BL78H92K1X"
+                className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-3 font-mono text-sm font-bold uppercase focus:border-emerald-500 focus:bg-white focus:outline-none focus:ring-2 focus:ring-emerald-200"
+              />
             </div>
 
             {/* Screenshot Upload */}
@@ -436,7 +366,13 @@ export const PurchaseOrderPaymentView: React.FC<Props> = ({
                   ) : (
                     <Upload className="h-4 w-4" />
                   )}
-                  <span>{uploading ? 'Processing image...' : 'Upload Payment Screenshot'}</span>
+                  <span>
+                    {uploading
+                      ? 'Processing image...'
+                      : lang === 'bn'
+                        ? 'পেমেন্ট স্ক্রিনশট আপলোড করুন'
+                        : 'Upload Payment Screenshot'}
+                  </span>
                   <input
                     type="file"
                     accept="image/png,image/jpeg,image/webp"
@@ -456,7 +392,7 @@ export const PurchaseOrderPaymentView: React.FC<Props> = ({
 
           <button
             type="submit"
-            disabled={submitting || uploading || !methodEnabled[selectedMethod]}
+            disabled={submitting || uploading || !isEnabled}
             className="flex w-full items-center justify-center gap-2 rounded-2xl bg-emerald-600 px-5 py-3.5 text-sm font-extrabold text-white shadow-md shadow-emerald-600/20 hover:bg-emerald-700 active:scale-[0.99] disabled:opacity-55 transition-all"
           >
             {submitting && <Loader2 className="h-4 w-4 animate-spin" />}

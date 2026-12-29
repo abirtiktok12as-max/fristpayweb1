@@ -29,7 +29,7 @@ interface Props {
   onSubmitOrder: (payload: {
     task: MarketTaskItem;
     paymentMethod: PaymentProvider;
-    senderNumber: string;
+    senderNumber?: string;
     receiverNumber: string;
     txRef: string;
     screenshotDataUrl?: string;

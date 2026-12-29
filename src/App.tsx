@@ -2301,7 +2301,7 @@ function FirstPayApp() {
   const handleSubmitPurchaseOrder = async (payload: {
     task: MarketTaskItem;
     paymentMethod: PaymentProvider;
-    senderNumber: string;
+    senderNumber?: string;
     receiverNumber: string;
     txRef: string;
     screenshotDataUrl?: string;
@@ -2327,10 +2327,7 @@ function FirstPayApp() {
     if (refKey.length < 3) {
       throw new Error('Enter a valid Transaction ID (letters & numbers).');
     }
-    const cleanSender = senderNumber.trim().slice(0, 32);
-    if (cleanSender.length < 4) {
-      throw new Error('Enter your sender payment number.');
-    }
+    const cleanSender = (senderNumber || '').trim().slice(0, 32);
 
     // Confirm the task exists in Firestore (blocks submitting unseeded preview tasks)
     const liveTaskSnap = await getDoc(doc(db, 'marketTasks', task.id));
@@ -2374,7 +2371,7 @@ function FirstPayApp() {
       rewardRatePct: FIXED_TASK_REWARD_RATE_PCT,
       rewardAmountBdt: verifiedReward,
       paymentMethod,
-      senderNumber: cleanSender,
+      ...(cleanSender ? { senderNumber: cleanSender } : {}),
       receiverNumber: (receiverNumber || '').trim().slice(0, 32),
       txRef: txRef.trim().toUpperCase().slice(0, 64),
       hasProof,
