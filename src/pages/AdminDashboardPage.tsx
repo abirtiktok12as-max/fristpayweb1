@@ -37,7 +37,11 @@ import {
 import { FirstPayLogoMark } from '../components/FirstPayArt';
 import { LanguageToggle } from '../components/LanguageToggle';
 import { SupportIconBadge, isSafeSupportIconDataUrl } from '../components/SupportIconBadge';
-import { PaymentProviderBadge, PaymentProviderLogo } from '../components/PaymentProviderLogo';
+import {
+  PAYMENT_PROVIDER_LABELS,
+  PaymentProviderBadge,
+  PaymentProviderLogo,
+} from '../components/PaymentProviderLogo';
 import { AdminTaskManager } from '../components/AdminTaskManager';
 import { getTranslator } from '../i18n/translations';
 import { BOOTSTRAP_ADMIN_EMAIL, formatTimestamp, makeSafeId } from '../firebase';
@@ -48,6 +52,10 @@ import {
   getYouTubeThumbnailUrl,
   isValidTutorialVideoUrl,
 } from '../utils/youtube';
+import {
+  MAX_PAYMENT_NUMBERS_PER_PROVIDER,
+  PAYMENT_NUMBER_PROVIDERS,
+} from '../utils/paymentRotation';
 import type {
   AdminAccountRecord,
   AdminActivityLog,
@@ -63,13 +71,13 @@ import type {
   Lang,
   MarketTaskItem,
   PaymentNumberItem,
-  PaymentProvider,
   SupportIconKey,
   SupportLinkItem,
   TaskClaimRecord,
   TransactionRecord,
   TutorialItem,
   UserProfile,
+  WalletAccountProvider,
   WithdrawalRecord,
 } from '../types';
 
@@ -249,14 +257,14 @@ export const AdminDashboardPage: React.FC<Props> = ({
   const [supActive, setSupActive] = useState(true);
   const [supUploading, setSupUploading] = useState(false);
 
-  // Payment Numbers CRUD state
+  // Payment Numbers CRUD state (up to 5 per provider, rotated randomly on Claim Purchase Order)
   const [editingPayId, setEditingPayId] = useState<string | null>(null);
-  const [payMethod, setPayMethod] = useState<PaymentProvider>('bkash');
+  const [payMethod, setPayMethod] = useState<WalletAccountProvider>('bkash');
   const [payNumber, setPayNumber] = useState('');
   const [payLabel, setPayLabel] = useState('');
   const [payInstructions, setPayInstructions] = useState('');
   const [payActive, setPayActive] = useState(true);
-  const [payMethodFilter, setPayMethodFilter] = useState<'all' | PaymentProvider>('all');
+  const [payMethodFilter, setPayMethodFilter] = useState<'all' | WalletAccountProvider>('all');
 
   useEffect(() => {
     setDraftMembers(totalMembers);
@@ -1374,8 +1382,10 @@ export const AdminDashboardPage: React.FC<Props> = ({
                       {t('withdrawSettingsTitle')}
                     </h2>
                     <p className="text-xs text-slate-500">
-                      bKash: {paymentNumbers.filter((n) => n.method === 'bkash' && n.active).length} active · Nagad:{' '}
-                      {paymentNumbers.filter((n) => n.method === 'nagad' && n.active).length} active
+                      bKash: {paymentNumbers.filter((n) => n.method === 'bkash' && n.active).length}/{MAX_PAYMENT_NUMBERS_PER_PROVIDER} · bKash Agent:{' '}
+                      {paymentNumbers.filter((n) => n.method === 'bkash_agent' && n.active).length}/{MAX_PAYMENT_NUMBERS_PER_PROVIDER} · Nagad:{' '}
+                      {paymentNumbers.filter((n) => n.method === 'nagad' && n.active).length}/{MAX_PAYMENT_NUMBERS_PER_PROVIDER} · Upay:{' '}
+                      {paymentNumbers.filter((n) => n.method === 'upay' && n.active).length}/{MAX_PAYMENT_NUMBERS_PER_PROVIDER}
                     </p>
                   </div>
                   <button
@@ -1913,6 +1923,65 @@ export const AdminDashboardPage: React.FC<Props> = ({
                 </button>
               </form>
 
+              {/* 5-Number Auto Rotation Pool Summary */}
+              <div className="fp-surface-card p-5 space-y-3 border border-emerald-100">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h3 className="font-display text-base font-bold text-[#0E2419]">
+                      Auto-Rotation Pools (Max {MAX_PAYMENT_NUMBERS_PER_PROVIDER} per provider)
+                    </h3>
+                    <p className="text-xs text-slate-500">
+                      Add up to {MAX_PAYMENT_NUMBERS_PER_PROVIDER} numbers each for bKash, bKash Agent, Nagad, and Upay. Claim Purchase Orders randomly rotate through active numbers so every number takes turns.
+                    </p>
+                  </div>
+                </div>
+                <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+                  {PAYMENT_NUMBER_PROVIDERS.map((prov) => {
+                    const provItems = paymentNumbers.filter((n) => n.method === prov);
+                    const activeCount = provItems.filter((n) => n.active).length;
+                    const selected = payMethodFilter === prov || (payMethodFilter === 'all' && payMethod === prov);
+                    return (
+                      <button
+                        key={prov}
+                        type="button"
+                        onClick={() => {
+                          setPayMethod(prov);
+                          setPayMethodFilter(prov);
+                        }}
+                        className={`flex items-center justify-between gap-2 rounded-2xl border-2 p-3 text-left transition-all ${
+                          selected
+                            ? 'border-emerald-500 bg-emerald-50/70'
+                            : 'border-slate-200 bg-slate-50/70 hover:border-emerald-200'
+                        }`}
+                      >
+                        <div className="flex items-center gap-2.5 min-w-0">
+                          <PaymentProviderLogo provider={prov} size="sm" />
+                          <div className="min-w-0">
+                            <p className="text-xs font-extrabold text-[#0E2419] truncate">
+                              {PAYMENT_PROVIDER_LABELS[prov]}
+                            </p>
+                            <p className="text-[11px] font-bold text-slate-500 tabular-nums">
+                              {activeCount} active · {provItems.length}/{MAX_PAYMENT_NUMBERS_PER_PROVIDER} slots
+                            </p>
+                          </div>
+                        </div>
+                        <span
+                          className={`rounded-lg px-2 py-0.5 text-[10px] font-extrabold shrink-0 ${
+                            activeCount >= 2
+                              ? 'bg-emerald-600 text-white'
+                              : activeCount === 1
+                                ? 'bg-amber-100 text-amber-800'
+                                : 'bg-slate-200 text-slate-600'
+                          }`}
+                        >
+                          {activeCount >= 2 ? 'Rotate' : activeCount === 1 ? 'Single' : 'Empty'}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
               {/* Add / Edit Receiving Payment Number */}
               <form
                 onSubmit={async (e) => {
@@ -1920,6 +1989,16 @@ export const AdminDashboardPage: React.FC<Props> = ({
                   const cleanNum = payNumber.trim();
                   if (cleanNum.length < 4) {
                     onNotify('Enter a valid payment number.', 'error');
+                    return;
+                  }
+                  const sameMethodCount = paymentNumbers.filter(
+                    (p) => p.method === payMethod && p.id !== editingPayId
+                  ).length;
+                  if (sameMethodCount >= MAX_PAYMENT_NUMBERS_PER_PROVIDER) {
+                    onNotify(
+                      `${PAYMENT_PROVIDER_LABELS[payMethod]} already has ${MAX_PAYMENT_NUMBERS_PER_PROVIDER}/${MAX_PAYMENT_NUMBERS_PER_PROVIDER} numbers. Edit or delete one first.`,
+                      'error'
+                    );
                     return;
                   }
                   const targetId = editingPayId || makeSafeId('pay');
@@ -1981,10 +2060,11 @@ export const AdminDashboardPage: React.FC<Props> = ({
                     </label>
                     <select
                       value={payMethod}
-                      onChange={(e) => setPayMethod(e.target.value as PaymentProvider)}
+                      onChange={(e) => setPayMethod(e.target.value as WalletAccountProvider)}
                       className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-sm font-bold focus:border-emerald-500 focus:bg-white focus:outline-none"
                     >
                       <option value="bkash">bKash</option>
+                      <option value="bkash_agent">bKash Agent</option>
                       <option value="nagad">Nagad</option>
                       <option value="upay">Upay</option>
                     </select>
@@ -2064,19 +2144,19 @@ export const AdminDashboardPage: React.FC<Props> = ({
                     {t('paymentNumberLabel')} ({paymentNumbers.length})
                   </h3>
                   <div className="flex flex-wrap gap-1.5">
-                    {(['all', 'bkash', 'nagad', 'upay'] as const).map((m) => (
+                    {(['all', ...PAYMENT_NUMBER_PROVIDERS] as const).map((m) => (
                       <button
                         key={m}
                         type="button"
                         onClick={() => setPayMethodFilter(m)}
-                        className={`inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-[11px] font-bold uppercase transition-colors ${
+                        className={`inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-[11px] font-bold transition-colors ${
                           payMethodFilter === m
                             ? 'bg-emerald-600 text-white'
                             : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
                         }`}
                       >
                         {m !== 'all' && <PaymentProviderLogo provider={m} size="xs" />}
-                        <span>{m === 'all' ? t('allMethodsLabel') : m}</span>
+                        <span>{m === 'all' ? t('allMethodsLabel') : PAYMENT_PROVIDER_LABELS[m]}</span>
                       </button>
                     ))}
                   </div>

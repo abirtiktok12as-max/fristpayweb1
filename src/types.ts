@@ -283,7 +283,7 @@ export type PaymentProvider = 'bkash' | 'nagad' | 'upay';
 
 export interface PaymentNumberItem {
   id: string;
-  method: PaymentProvider;
+  method: WalletAccountProvider;
   number: string;
   label?: string;
   instructions?: string;

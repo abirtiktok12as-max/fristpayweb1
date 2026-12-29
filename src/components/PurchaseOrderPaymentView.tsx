@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
   CheckCircle2,
@@ -13,6 +13,10 @@ import {
 import { PaymentProviderLogo, PAYMENT_PROVIDER_LABELS } from './PaymentProviderLogo';
 import { getTranslator } from '../i18n/translations';
 import { compressPaymentScreenshot } from '../utils/imageUpload';
+import {
+  getActivePoolForProvider,
+  pickRotatedPaymentNumber,
+} from '../utils/paymentRotation';
 import {
   calculateTaskRewardBdt,
   FIXED_TASK_REWARD_RATE_PCT,
@@ -71,44 +75,14 @@ export const PurchaseOrderPaymentView: React.FC<Props> = ({
 
   const isEnabled = methodEnabled[selectedMethod];
 
-  // Build active receiving numbers strictly for the task's provider (prefers admin /paymentNumbers, falls back to settings)
-  const methodNumbers: PaymentNumberItem[] = useMemo(() => {
-    const custom = paymentNumbers
-      .filter((n) => n.method === selectedMethod && n.active)
-      .sort((a, b) => (a.sortOrder ?? 99) - (b.sortOrder ?? 99));
-    if (custom.length > 0) return custom;
-
-    const fallbackNum =
-      selectedMethod === 'bkash'
-        ? settings.merchantBkash
-        : selectedMethod === 'nagad'
-          ? settings.merchantNagad
-          : settings.merchantUpay;
-
-    if (fallbackNum?.trim()) {
-      return [
-        {
-          id: `default_${selectedMethod}`,
-          method: selectedMethod,
-          number: fallbackNum.trim(),
-          label: 'Official',
-          instructions: settings.depositInstructions,
-          active: true,
-          sortOrder: 1,
-        },
-      ];
-    }
-    return [];
-  }, [
-    paymentNumbers,
-    selectedMethod,
-    settings.merchantBkash,
-    settings.merchantNagad,
-    settings.merchantUpay,
-    settings.depositInstructions,
-  ]);
+  // Build active receiving pool (up to 5 numbers) strictly for the clicked task's provider
+  const methodNumbers: PaymentNumberItem[] = useMemo(
+    () => getActivePoolForProvider(fullProvider, paymentNumbers, settings),
+    [fullProvider, paymentNumbers, settings]
+  );
 
   const [selectedReceiverId, setSelectedReceiverId] = useState<string>('');
+  const rotatedForKeyRef = useRef<string>('');
   const [txRef, setTxRef] = useState('');
   const [screenshotDataUrl, setScreenshotDataUrl] = useState<string>('');
   const [uploading, setUploading] = useState(false);
@@ -116,13 +90,22 @@ export const PurchaseOrderPaymentView: React.FC<Props> = ({
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   useEffect(() => {
-    if (methodNumbers.length > 0) {
-      const stillValid = methodNumbers.some((n) => n.id === selectedReceiverId);
-      if (!stillValid) setSelectedReceiverId(methodNumbers[0].id);
-    } else {
+    if (methodNumbers.length === 0) {
       setSelectedReceiverId('');
+      rotatedForKeyRef.current = '';
+      return;
     }
-  }, [selectedMethod, methodNumbers, selectedReceiverId]);
+
+    const openKey = `${task.id}__${fullProvider}`;
+    const stillValid = methodNumbers.some((n) => n.id === selectedReceiverId);
+
+    // Rotate once per Purchase Order open, or re-pick only if the current number was disabled/deleted
+    if (rotatedForKeyRef.current !== openKey || !stillValid) {
+      const picked = pickRotatedPaymentNumber(fullProvider, methodNumbers);
+      setSelectedReceiverId(picked?.id ?? methodNumbers[0].id);
+      rotatedForKeyRef.current = openKey;
+    }
+  }, [task.id, fullProvider, methodNumbers, selectedReceiverId]);
 
   const chosenReceiver =
     methodNumbers.find((n) => n.id === selectedReceiverId) ?? methodNumbers[0] ?? null;
@@ -252,55 +235,39 @@ export const PurchaseOrderPaymentView: React.FC<Props> = ({
               1. {t('receiverNumberLabel')} ({providerDisplayName.toUpperCase()})
             </h2>
 
-            {methodNumbers.length === 0 ? (
+            {!chosenReceiver ? (
               <div className="rounded-2xl bg-amber-50 border border-amber-200 px-4 py-3 text-xs font-semibold text-amber-800">
                 {lang === 'bn'
                   ? `এই মুহূর্তে কোনো ${providerDisplayName} নাম্বার সেট করা নেই। অ্যাডমিনকে Payment Settings থেকে নাম্বার যোগ করতে বলুন।`
                   : `No active ${providerDisplayName} number is configured yet. Please contact support or ask Admin to add one in Payment Settings.`}
               </div>
             ) : (
-              <div className="space-y-2">
-                {methodNumbers.map((num) => {
-                  const active = chosenReceiver?.id === num.id;
-                  return (
-                    <div
-                      key={num.id}
-                      onClick={() => setSelectedReceiverId(num.id)}
-                      className={`flex flex-wrap items-center justify-between gap-3 rounded-2xl border-2 p-3.5 cursor-pointer transition-colors ${
-                        active
-                          ? 'border-emerald-500 bg-emerald-50/70'
-                          : 'border-slate-200 bg-slate-50/60 hover:border-emerald-200'
-                      }`}
-                    >
-                      <div className="flex items-center gap-3 min-w-0">
-                        <PaymentProviderLogo provider={fullProvider} size="sm" />
-                        <div className="min-w-0">
-                          <p className="text-[11px] font-bold text-slate-500 uppercase">
-                            {num.label || 'Official Account'}
-                          </p>
-                          <p className="font-mono text-base sm:text-lg font-extrabold text-[#0E2419] tracking-wide">
-                            {num.number}
-                          </p>
-                        </div>
-                      </div>
+              <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border-2 border-emerald-500 bg-emerald-50/70 p-3.5">
+                <div className="flex items-center gap-3 min-w-0">
+                  <PaymentProviderLogo provider={fullProvider} size="sm" />
+                  <div className="min-w-0">
+                    <p className="text-[11px] font-bold text-slate-500 uppercase">
+                      {chosenReceiver.label || 'Official Account'}
+                    </p>
+                    <p className="font-mono text-base sm:text-lg font-extrabold text-[#0E2419] tracking-wide">
+                      {chosenReceiver.number}
+                    </p>
+                  </div>
+                </div>
 
-                      <button
-                        type="button"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          onCopy(
-                            num.number,
-                            `${providerDisplayName} ${t('receiverNumberLabel')}`
-                          );
-                        }}
-                        className="inline-flex items-center gap-1.5 rounded-xl bg-white px-3 py-2 text-xs font-bold text-emerald-700 shadow-xs ring-1 ring-emerald-200 hover:bg-emerald-50 shrink-0"
-                      >
-                        <Copy className="h-3.5 w-3.5" />
-                        {t('copy')}
-                      </button>
-                    </div>
-                  );
-                })}
+                <button
+                  type="button"
+                  onClick={() =>
+                    onCopy(
+                      chosenReceiver.number,
+                      `${providerDisplayName} ${t('receiverNumberLabel')}`
+                    )
+                  }
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-white px-3 py-2 text-xs font-bold text-emerald-700 shadow-xs ring-1 ring-emerald-200 hover:bg-emerald-50 shrink-0"
+                >
+                  <Copy className="h-3.5 w-3.5" />
+                  {t('copy')}
+                </button>
               </div>
             )}
 

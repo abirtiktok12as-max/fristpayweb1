@@ -892,7 +892,7 @@ service cloud.firestore {
       return data.keys().hasAll(['id', 'method', 'number', 'active', 'sortOrder', 'updatedAt'])
       && data.keys().hasOnly(['id', 'method', 'number', 'label', 'instructions', 'active', 'sortOrder', 'updatedAt'])
       && isValidShortId(data.id)
-      && data.method in ['bkash', 'nagad', 'upay']
+      && data.method in ['bkash', 'bkash_agent', 'nagad', 'upay']
       && data.number is string && data.number.size() >= 4 && data.number.size() <= 24
       && isValidOptionalString(data, 'label', 40)
       && isValidOptionalString(data, 'instructions', 400)
