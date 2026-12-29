@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { ArrowLeft, Gift, Loader2, Sparkles, Trophy } from 'lucide-react';
 import { TrophyBannerArt } from '../components/FirstPayArt';
-import { REWARD_PRIZES } from '../data/defaults';
+import { REWARD_PRIZES } from '../utils/appDefaults';
 import { getTranslator } from '../i18n/translations';
 import type { AppPage, AppSettings, Lang, RewardClaimRecord, UserProfile } from '../types';
 import { formatTimestamp } from '../firebase';

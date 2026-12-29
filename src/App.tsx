@@ -62,7 +62,7 @@ import {
   DEFAULT_SUPPORT_LINKS,
   DEFAULT_TASKS,
   DEFAULT_TUTORIALS,
-} from './data/defaults';
+} from './utils/appDefaults';
 import { getTranslator } from './i18n/translations';
 import { getCurrentPage, isAdminRoute, isSafeHttpUrl, syncBrowserUrl } from './router';
 import type {
