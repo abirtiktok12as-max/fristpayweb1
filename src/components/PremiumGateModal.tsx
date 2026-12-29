@@ -52,9 +52,30 @@ export const PremiumGateModal: React.FC<Props> = ({ open, lang, onClose, onUnloc
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ taxCode: trimmed }),
       });
-      const data = await res.json().catch(() => ({}));
+      const contentType = res.headers.get('content-type') || '';
+      const isJson = contentType.includes('application/json');
+      if (res.status === 404 || res.status === 405 || (res.ok && !isJson)) {
+        setError(
+          lang === 'bn'
+            ? 'অ্যাডমিন প্যানেলের সার্ভার GitHub Pages-এ চালু নেই। অ্যাডমিন প্যানেলে ঢুকতে আপনার মেইন সার্ভার লিংক ব্যবহার করুন।'
+            : 'Admin backend server is unavailable on GitHub Pages. Please open the Admin Panel from your full-stack server URL.'
+        );
+        return;
+      }
+      const data = isJson ? await res.json().catch(() => ({})) : {};
       if (!res.ok || !data?.taxToken) {
-        setError(res.status === 429 ? data?.error || t('premiumTaxError') : t('premiumTaxError'));
+        if (res.status === 429) {
+          setError(data?.error || t('premiumTaxError'));
+        } else if (res.status === 401) {
+          setError(t('premiumTaxError'));
+        } else {
+          setError(
+            data?.error ||
+              (lang === 'bn'
+                ? 'সার্ভারে সমস্যা হয়েছে। কিছুক্ষণ পর আবার চেষ্টা করুন।'
+                : 'Unable to verify right now. Please try again.')
+          );
+        }
         return;
       }
       setTaxToken(String(data.taxToken));
@@ -87,7 +108,17 @@ export const PremiumGateModal: React.FC<Props> = ({ open, lang, onClose, onUnloc
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ taxToken, code: trimmed }),
       });
-      const data = await res.json().catch(() => ({}));
+      const contentType = res.headers.get('content-type') || '';
+      const isJson = contentType.includes('application/json');
+      if (res.status === 404 || res.status === 405 || (res.ok && !isJson)) {
+        setError(
+          lang === 'bn'
+            ? 'অ্যাডমিন প্যানেলের সার্ভার GitHub Pages-এ চালু নেই। অ্যাডমিন প্যানেলে ঢুকতে আপনার মেইন সার্ভার লিংক ব্যবহার করুন।'
+            : 'Admin backend server is unavailable on GitHub Pages. Please open the Admin Panel from your full-stack server URL.'
+        );
+        return;
+      }
+      const data = isJson ? await res.json().catch(() => ({})) : {};
       if (!res.ok || !data?.gateToken) {
         if (res.status === 403 && data?.code === 'TAX_REQUIRED') {
           setStep(1);
@@ -96,7 +127,18 @@ export const PremiumGateModal: React.FC<Props> = ({ open, lang, onClose, onUnloc
           setError(t('premiumTaxError'));
           return;
         }
-        setError(res.status === 429 ? data?.error || t('premiumCodeError') : t('premiumCodeError'));
+        if (res.status === 429) {
+          setError(data?.error || t('premiumCodeError'));
+        } else if (res.status === 401) {
+          setError(t('premiumCodeError'));
+        } else {
+          setError(
+            data?.error ||
+              (lang === 'bn'
+                ? 'সার্ভারে সমস্যা হয়েছে। কিছুক্ষণ পর আবার চেষ্টা করুন।'
+                : 'Unable to verify right now. Please try again.')
+          );
+        }
         return;
       }
       onUnlocked(String(data.gateToken));
