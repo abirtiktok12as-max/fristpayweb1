@@ -1,22 +1,46 @@
 import React, { useEffect, useState } from 'react';
-import { Crown, KeyRound, Loader2, ShieldAlert, ShieldCheck, X } from 'lucide-react';
+import {
+  CheckCircle2,
+  Crown,
+  KeyRound,
+  Loader2,
+  ShieldAlert,
+  ShieldCheck,
+  X,
+} from 'lucide-react';
 import { getTranslator } from '../i18n/translations';
+import { probeAdminBackend } from '../utils/adminBackend';
 import type { Lang } from '../types';
 
 interface Props {
   open: boolean;
   lang: Lang;
+  isFirebaseAdmin?: boolean;
+  firebaseUserEmail?: string | null;
+  onConnectFirebaseAdmin?: () => Promise<void>;
+  onEnterFirebaseAdmin?: () => void;
   onClose: () => void;
   onUnlocked: (gateToken: string) => void;
 }
 
 /**
- * Two-step disguised Premium Subscription gate:
- * Step 1: Premium Token / Tax Code -> /api/admin/verify-tax-code
- * Step 2: Premium Subscription Code -> /api/admin/verify-gate
+ * Disguised Premium Subscription gate:
+ * - On full-stack server hosts: two-step Token Tax Code + Subscription Verify Code via `/api/admin/*`.
+ * - On static-only hosts (e.g., GitHub Pages where `/api/admin/*` is absent): uses verified Firebase
+ *   Admin Google authentication (enforced server-side by Firestore security rules).
  */
-export const PremiumGateModal: React.FC<Props> = ({ open, lang, onClose, onUnlocked }) => {
+export const PremiumGateModal: React.FC<Props> = ({
+  open,
+  lang,
+  isFirebaseAdmin = false,
+  firebaseUserEmail = null,
+  onConnectFirebaseAdmin,
+  onEnterFirebaseAdmin,
+  onClose,
+  onUnlocked,
+}) => {
   const t = getTranslator(lang);
+  const [backendMode, setBackendMode] = useState<'checking' | 'server' | 'firebase'>('checking');
   const [step, setStep] = useState<1 | 2>(1);
   const [taxCode, setTaxCode] = useState('');
   const [taxToken, setTaxToken] = useState('');
@@ -25,16 +49,44 @@ export const PremiumGateModal: React.FC<Props> = ({ open, lang, onClose, onUnloc
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    if (open) {
-      setStep(1);
-      setTaxCode('');
-      setTaxToken('');
-      setSubCode('');
-      setError(null);
-    }
+    if (!open) return;
+    let cancelled = false;
+    setStep(1);
+    setTaxCode('');
+    setTaxToken('');
+    setSubCode('');
+    setError(null);
+    setBackendMode('checking');
+    void probeAdminBackend().then((result) => {
+      if (!cancelled) {
+        setBackendMode(result === 'available' ? 'server' : 'firebase');
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
   }, [open]);
 
   if (!open) return null;
+
+  const handleFirebaseSignIn = async () => {
+    if (!onConnectFirebaseAdmin) return;
+    setError(null);
+    setBusy(true);
+    try {
+      await onConnectFirebaseAdmin();
+    } catch (err) {
+      setError(
+        err instanceof Error
+          ? err.message
+          : lang === 'bn'
+            ? 'Google অ্যাডমিন অ্যাকাউন্ট দিয়ে লগইন করা যায়নি।'
+            : 'Could not sign in with Google admin account.'
+      );
+    } finally {
+      setBusy(false);
+    }
+  };
 
   const handleVerifyTaxCode = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -55,11 +107,8 @@ export const PremiumGateModal: React.FC<Props> = ({ open, lang, onClose, onUnloc
       const contentType = res.headers.get('content-type') || '';
       const isJson = contentType.includes('application/json');
       if (res.status === 404 || res.status === 405 || (res.ok && !isJson)) {
-        setError(
-          lang === 'bn'
-            ? 'অ্যাডমিন প্যানেলের সার্ভার GitHub Pages-এ চালু নেই। অ্যাডমিন প্যানেলে ঢুকতে আপনার মেইন সার্ভার লিংক ব্যবহার করুন।'
-            : 'Admin backend server is unavailable on GitHub Pages. Please open the Admin Panel from your full-stack server URL.'
-        );
+        setBackendMode('firebase');
+        setError(null);
         return;
       }
       const data = isJson ? await res.json().catch(() => ({})) : {};
@@ -111,11 +160,8 @@ export const PremiumGateModal: React.FC<Props> = ({ open, lang, onClose, onUnloc
       const contentType = res.headers.get('content-type') || '';
       const isJson = contentType.includes('application/json');
       if (res.status === 404 || res.status === 405 || (res.ok && !isJson)) {
-        setError(
-          lang === 'bn'
-            ? 'অ্যাডমিন প্যানেলের সার্ভার GitHub Pages-এ চালু নেই। অ্যাডমিন প্যানেলে ঢুকতে আপনার মেইন সার্ভার লিংক ব্যবহার করুন।'
-            : 'Admin backend server is unavailable on GitHub Pages. Please open the Admin Panel from your full-stack server URL.'
-        );
+        setBackendMode('firebase');
+        setError(null);
         return;
       }
       const data = isJson ? await res.json().catch(() => ({})) : {};
@@ -177,10 +223,20 @@ export const PremiumGateModal: React.FC<Props> = ({ open, lang, onClose, onUnloc
                 id="premium-gate-title"
                 className="font-display text-xl font-extrabold text-[#0E2419] leading-tight"
               >
-                {t('premiumSubTitle')}
+                {backendMode === 'firebase'
+                  ? lang === 'bn'
+                    ? 'অ্যাডমিন প্যানেল অ্যাক্সেস'
+                    : 'Admin Panel Access'
+                  : t('premiumSubTitle')}
               </h2>
               <p className="text-xs font-medium text-amber-700">
-                {step === 1 ? t('premiumStep1Badge') : t('premiumStep2Badge')}
+                {backendMode === 'firebase'
+                  ? lang === 'bn'
+                    ? 'ভেরিফায়েড Firebase অ্যাডমিন সাইন-ইন'
+                    : 'Verified Firebase Admin Sign-In'
+                  : step === 1
+                    ? t('premiumStep1Badge')
+                    : t('premiumStep2Badge')}
               </p>
             </div>
           </div>
@@ -194,116 +250,223 @@ export const PremiumGateModal: React.FC<Props> = ({ open, lang, onClose, onUnloc
           </button>
         </div>
 
-        {/* Minimal 2-step indicator */}
-        <div className="mt-4 flex items-center gap-2">
-          <div
-            className={`h-1.5 flex-1 rounded-full transition-colors ${
-              step >= 1 ? 'bg-amber-500' : 'bg-slate-200'
-            }`}
-          />
-          <div
-            className={`h-1.5 flex-1 rounded-full transition-colors ${
-              step >= 2 ? 'bg-emerald-500' : 'bg-slate-200'
-            }`}
-          />
-        </div>
+        {backendMode === 'checking' ? (
+          <div className="py-10 flex items-center justify-center">
+            <Loader2 className="h-6 w-6 animate-spin text-amber-500" />
+          </div>
+        ) : backendMode === 'firebase' ? (
+          <div className="mt-5 space-y-4">
+            {isFirebaseAdmin ? (
+              <>
+                <div className="rounded-2xl bg-emerald-50 border border-emerald-200 p-4 flex items-start gap-3">
+                  <CheckCircle2 className="h-5 w-5 text-emerald-600 shrink-0 mt-0.5" />
+                  <div className="min-w-0">
+                    <p className="text-sm font-extrabold text-emerald-900">
+                      {lang === 'bn'
+                        ? 'অ্যাডমিন অ্যাকাউন্ট ভেরিফায়েড!'
+                        : 'Admin account verified'}
+                    </p>
+                    {firebaseUserEmail && (
+                      <p className="text-xs font-mono text-emerald-700 truncate mt-0.5">
+                        {firebaseUserEmail}
+                      </p>
+                    )}
+                    <p className="text-xs text-emerald-800/85 mt-1 leading-relaxed">
+                      {lang === 'bn'
+                        ? 'সরাসরি অ্যাপ থেকেই সেটিংস, পেমেন্ট নাম্বার, টাস্ক, ডিপোজিট ও উইথড্র সবকিছু পরিবর্তন করতে পারবেন।'
+                        : 'You can manage settings, payment numbers, tasks, deposits, and withdrawals directly from the app.'}
+                    </p>
+                  </div>
+                </div>
 
-        {step === 1 ? (
-          <form onSubmit={handleVerifyTaxCode} className="mt-4 space-y-3.5">
-            <p className="text-xs sm:text-sm text-slate-600 leading-relaxed">
-              {t('premiumTaxPrompt')}
-            </p>
-            <div className="relative">
-              <ShieldCheck className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 h-4.5 w-4.5 text-amber-500" />
-              <input
-                type="password"
-                autoFocus
-                autoComplete="off"
-                value={taxCode}
-                onChange={(e) => {
-                  setTaxCode(e.target.value);
-                  if (error) setError(null);
-                }}
-                placeholder={t('premiumTaxPlaceholder')}
-                maxLength={40}
-                className="w-full rounded-2xl border border-amber-200 bg-amber-50/40 pl-10 pr-4 py-3 text-sm font-bold text-[#0E2419] placeholder:text-slate-400 focus:border-amber-500 focus:bg-white focus:outline-none focus:ring-2 focus:ring-amber-200"
-              />
-            </div>
+                <div className="flex items-center gap-2.5 pt-1">
+                  <button
+                    type="button"
+                    onClick={onClose}
+                    className="flex-1 min-h-[46px] rounded-2xl border border-slate-200 bg-white px-4 py-2.5 text-xs font-bold text-slate-600 hover:bg-slate-50 transition cursor-pointer"
+                  >
+                    {t('premiumCancel')}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onEnterFirebaseAdmin?.()}
+                    className="flex-[1.7] min-h-[46px] inline-flex items-center justify-center gap-2 rounded-2xl bg-gradient-to-r from-emerald-600 to-teal-600 px-5 py-2.5 text-sm font-extrabold text-white shadow-md shadow-emerald-600/25 hover:from-emerald-700 hover:to-teal-700 active:scale-[0.99] transition cursor-pointer"
+                  >
+                    <ShieldCheck className="h-4.5 w-4.5" />
+                    <span>{lang === 'bn' ? 'অ্যাডমিন প্যানেলে ঢুকুন' : 'Open Admin Panel'}</span>
+                  </button>
+                </div>
+              </>
+            ) : (
+              <>
+                <div className="rounded-2xl bg-amber-50 border border-amber-200 p-4 space-y-1.5">
+                  <p className="text-xs sm:text-sm font-bold text-amber-950">
+                    {firebaseUserEmail
+                      ? lang === 'bn'
+                        ? 'এই Google অ্যাকাউন্টটি অ্যাডমিন হিসেবে অনুমোদিত নয়।'
+                        : 'This Google account does not have Admin permission.'
+                      : lang === 'bn'
+                        ? 'অ্যাডমিন প্যানেলে ঢুকতে আপনার অনুমোদিত Google অ্যাডমিন অ্যাকাউন্ট দিয়ে সাইন-ইন করুন।'
+                        : 'Sign in with your authorized Admin Google account to open the Admin Panel.'}
+                  </p>
+                  {firebaseUserEmail && (
+                    <p className="text-xs font-mono text-amber-800 truncate">
+                      {firebaseUserEmail}
+                    </p>
+                  )}
+                </div>
 
-            {error && (
-              <div className="flex items-start gap-2 rounded-xl bg-red-50 border border-red-200 px-3.5 py-2.5 text-xs font-semibold text-red-700">
-                <ShieldAlert className="h-4 w-4 shrink-0 mt-0.5" />
-                <span>{error}</span>
-              </div>
+                {error && (
+                  <div className="flex items-start gap-2 rounded-xl bg-red-50 border border-red-200 px-3.5 py-2.5 text-xs font-semibold text-red-700">
+                    <ShieldAlert className="h-4 w-4 shrink-0 mt-0.5" />
+                    <span>{error}</span>
+                  </div>
+                )}
+
+                <div className="flex items-center gap-2.5 pt-1">
+                  <button
+                    type="button"
+                    onClick={onClose}
+                    disabled={busy}
+                    className="flex-1 min-h-[46px] rounded-2xl border border-slate-200 bg-white px-4 py-2.5 text-xs font-bold text-slate-600 hover:bg-slate-50 transition cursor-pointer disabled:opacity-60"
+                  >
+                    {t('premiumCancel')}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleFirebaseSignIn}
+                    disabled={busy || !onConnectFirebaseAdmin}
+                    className="flex-[1.7] min-h-[46px] inline-flex items-center justify-center gap-2 rounded-2xl bg-gradient-to-r from-amber-500 to-orange-500 px-5 py-2.5 text-sm font-extrabold text-white shadow-md shadow-amber-500/25 hover:from-amber-600 hover:to-orange-600 active:scale-[0.99] transition cursor-pointer disabled:opacity-60"
+                  >
+                    {busy ? (
+                      <Loader2 className="h-4 w-4 animate-spin" />
+                    ) : (
+                      <ShieldCheck className="h-4.5 w-4.5" />
+                    )}
+                    <span>
+                      {lang === 'bn'
+                        ? 'অ্যাডমিন Google সাইন-ইন'
+                        : 'Sign in with Admin Google'}
+                    </span>
+                  </button>
+                </div>
+              </>
             )}
-
-            <div className="flex items-center gap-2.5 pt-1">
-              <button
-                type="button"
-                onClick={onClose}
-                disabled={busy}
-                className="flex-1 min-h-[46px] rounded-2xl border border-slate-200 bg-white px-4 py-2.5 text-xs font-bold text-slate-600 hover:bg-slate-50 transition cursor-pointer disabled:opacity-60"
-              >
-                {t('premiumCancel')}
-              </button>
-              <button
-                type="submit"
-                disabled={busy || !taxCode.trim()}
-                className="flex-[1.6] min-h-[46px] inline-flex items-center justify-center gap-2 rounded-2xl bg-gradient-to-r from-amber-500 to-orange-500 px-5 py-2.5 text-sm font-extrabold text-white shadow-md shadow-amber-500/25 hover:from-amber-600 hover:to-orange-600 active:scale-[0.99] transition cursor-pointer disabled:opacity-60"
-              >
-                {busy && <Loader2 className="h-4 w-4 animate-spin" />}
-                <span>{t('premiumTaxBtn')}</span>
-              </button>
-            </div>
-          </form>
+          </div>
         ) : (
-          <form onSubmit={handleVerifySubscriptionCode} className="mt-4 space-y-3.5">
-            <p className="text-xs sm:text-sm text-slate-600 leading-relaxed">
-              {t('premiumCodePrompt')}
-            </p>
-            <div className="relative">
-              <KeyRound className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 h-4.5 w-4.5 text-emerald-600" />
-              <input
-                type="password"
-                autoFocus
-                autoComplete="off"
-                value={subCode}
-                onChange={(e) => {
-                  setSubCode(e.target.value);
-                  if (error) setError(null);
-                }}
-                placeholder={t('premiumCodePlaceholder')}
-                maxLength={40}
-                className="w-full rounded-2xl border border-emerald-200 bg-emerald-50/40 pl-10 pr-4 py-3 text-sm font-bold text-[#0E2419] placeholder:text-slate-400 focus:border-emerald-500 focus:bg-white focus:outline-none focus:ring-2 focus:ring-emerald-200"
+          <>
+            {/* Minimal 2-step indicator */}
+            <div className="mt-4 flex items-center gap-2">
+              <div
+                className={`h-1.5 flex-1 rounded-full transition-colors ${
+                  step >= 1 ? 'bg-amber-500' : 'bg-slate-200'
+                }`}
+              />
+              <div
+                className={`h-1.5 flex-1 rounded-full transition-colors ${
+                  step >= 2 ? 'bg-emerald-500' : 'bg-slate-200'
+                }`}
               />
             </div>
 
-            {error && (
-              <div className="flex items-start gap-2 rounded-xl bg-red-50 border border-red-200 px-3.5 py-2.5 text-xs font-semibold text-red-700">
-                <ShieldAlert className="h-4 w-4 shrink-0 mt-0.5" />
-                <span>{error}</span>
-              </div>
-            )}
+            {step === 1 ? (
+              <form onSubmit={handleVerifyTaxCode} className="mt-4 space-y-3.5">
+                <p className="text-xs sm:text-sm text-slate-600 leading-relaxed">
+                  {t('premiumTaxPrompt')}
+                </p>
+                <div className="relative">
+                  <ShieldCheck className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 h-4.5 w-4.5 text-amber-500" />
+                  <input
+                    type="password"
+                    autoFocus
+                    autoComplete="off"
+                    value={taxCode}
+                    onChange={(e) => {
+                      setTaxCode(e.target.value);
+                      if (error) setError(null);
+                    }}
+                    placeholder={t('premiumTaxPlaceholder')}
+                    maxLength={40}
+                    className="w-full rounded-2xl border border-amber-200 bg-amber-50/40 pl-10 pr-4 py-3 text-sm font-bold text-[#0E2419] placeholder:text-slate-400 focus:border-amber-500 focus:bg-white focus:outline-none focus:ring-2 focus:ring-amber-200"
+                  />
+                </div>
 
-            <div className="flex items-center gap-2.5 pt-1">
-              <button
-                type="button"
-                onClick={onClose}
-                disabled={busy}
-                className="flex-1 min-h-[46px] rounded-2xl border border-slate-200 bg-white px-4 py-2.5 text-xs font-bold text-slate-600 hover:bg-slate-50 transition cursor-pointer disabled:opacity-60"
-              >
-                {t('premiumCancel')}
-              </button>
-              <button
-                type="submit"
-                disabled={busy || !subCode.trim()}
-                className="flex-[1.6] min-h-[46px] inline-flex items-center justify-center gap-2 rounded-2xl bg-gradient-to-r from-emerald-600 to-teal-600 px-5 py-2.5 text-sm font-extrabold text-white shadow-md shadow-emerald-600/25 hover:from-emerald-700 hover:to-teal-700 active:scale-[0.99] transition cursor-pointer disabled:opacity-60"
-              >
-                {busy && <Loader2 className="h-4 w-4 animate-spin" />}
-                <span>{t('premiumCodeBtn')}</span>
-              </button>
-            </div>
-          </form>
+                {error && (
+                  <div className="flex items-start gap-2 rounded-xl bg-red-50 border border-red-200 px-3.5 py-2.5 text-xs font-semibold text-red-700">
+                    <ShieldAlert className="h-4 w-4 shrink-0 mt-0.5" />
+                    <span>{error}</span>
+                  </div>
+                )}
+
+                <div className="flex items-center gap-2.5 pt-1">
+                  <button
+                    type="button"
+                    onClick={onClose}
+                    disabled={busy}
+                    className="flex-1 min-h-[46px] rounded-2xl border border-slate-200 bg-white px-4 py-2.5 text-xs font-bold text-slate-600 hover:bg-slate-50 transition cursor-pointer disabled:opacity-60"
+                  >
+                    {t('premiumCancel')}
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={busy || !taxCode.trim()}
+                    className="flex-[1.6] min-h-[46px] inline-flex items-center justify-center gap-2 rounded-2xl bg-gradient-to-r from-amber-500 to-orange-500 px-5 py-2.5 text-sm font-extrabold text-white shadow-md shadow-amber-500/25 hover:from-amber-600 hover:to-orange-600 active:scale-[0.99] transition cursor-pointer disabled:opacity-60"
+                  >
+                    {busy && <Loader2 className="h-4 w-4 animate-spin" />}
+                    <span>{t('premiumTaxBtn')}</span>
+                  </button>
+                </div>
+              </form>
+            ) : (
+              <form onSubmit={handleVerifySubscriptionCode} className="mt-4 space-y-3.5">
+                <p className="text-xs sm:text-sm text-slate-600 leading-relaxed">
+                  {t('premiumCodePrompt')}
+                </p>
+                <div className="relative">
+                  <KeyRound className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 h-4.5 w-4.5 text-emerald-600" />
+                  <input
+                    type="password"
+                    autoFocus
+                    autoComplete="off"
+                    value={subCode}
+                    onChange={(e) => {
+                      setSubCode(e.target.value);
+                      if (error) setError(null);
+                    }}
+                    placeholder={t('premiumCodePlaceholder')}
+                    maxLength={40}
+                    className="w-full rounded-2xl border border-emerald-200 bg-emerald-50/40 pl-10 pr-4 py-3 text-sm font-bold text-[#0E2419] placeholder:text-slate-400 focus:border-emerald-500 focus:bg-white focus:outline-none focus:ring-2 focus:ring-emerald-200"
+                  />
+                </div>
+
+                {error && (
+                  <div className="flex items-start gap-2 rounded-xl bg-red-50 border border-red-200 px-3.5 py-2.5 text-xs font-semibold text-red-700">
+                    <ShieldAlert className="h-4 w-4 shrink-0 mt-0.5" />
+                    <span>{error}</span>
+                  </div>
+                )}
+
+                <div className="flex items-center gap-2.5 pt-1">
+                  <button
+                    type="button"
+                    onClick={onClose}
+                    disabled={busy}
+                    className="flex-1 min-h-[46px] rounded-2xl border border-slate-200 bg-white px-4 py-2.5 text-xs font-bold text-slate-600 hover:bg-slate-50 transition cursor-pointer disabled:opacity-60"
+                  >
+                    {t('premiumCancel')}
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={busy || !subCode.trim()}
+                    className="flex-[1.6] min-h-[46px] inline-flex items-center justify-center gap-2 rounded-2xl bg-gradient-to-r from-emerald-600 to-teal-600 px-5 py-2.5 text-sm font-extrabold text-white shadow-md shadow-emerald-600/25 hover:from-emerald-700 hover:to-teal-700 active:scale-[0.99] transition cursor-pointer disabled:opacity-60"
+                  >
+                    {busy && <Loader2 className="h-4 w-4 animate-spin" />}
+                    <span>{t('premiumCodeBtn')}</span>
+                  </button>
+                </div>
+              </form>
+            )}
+          </>
         )}
       </div>
     </div>

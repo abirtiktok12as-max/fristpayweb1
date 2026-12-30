@@ -65,6 +65,10 @@ import {
 } from './utils/appDefaults';
 import { getTranslator } from './i18n/translations';
 import { getCurrentPage, isAdminRoute, isSafeHttpUrl, syncBrowserUrl } from './router';
+import {
+  FIREBASE_ADMIN_SESSION_TOKEN,
+  isFirebaseAdminSessionToken,
+} from './utils/adminBackend';
 import type {
   AdminEmailRecord,
   AdminSessionUser,
@@ -231,7 +235,7 @@ function FirstPayApp() {
   const clearAdminSession = useCallback(() => {
     const activeToken = adminTokenRef.current;
     adminTokenRef.current = null;
-    if (activeToken) {
+    if (activeToken && !isFirebaseAdminSessionToken(activeToken)) {
       void fetch('/api/admin/logout', {
         method: 'POST',
         headers: { Authorization: `Bearer ${activeToken}` },
@@ -1499,7 +1503,7 @@ function FirstPayApp() {
   // Admin Backend API Helpers
   const handleLogAdminActivity = useCallback(
     async (action: string, detail: string) => {
-      if (!adminToken) return;
+      if (!adminToken || isFirebaseAdminSessionToken(adminToken)) return;
       try {
         await fetch('/api/admin/logs', {
           method: 'POST',
@@ -1517,7 +1521,7 @@ function FirstPayApp() {
   );
 
   const handleAdminLogout = async () => {
-    if (adminToken) {
+    if (adminToken && !isFirebaseAdminSessionToken(adminToken)) {
       try {
         await fetch('/api/admin/logout', {
           method: 'POST',
@@ -1538,6 +1542,28 @@ function FirstPayApp() {
     clearAdminSession();
     setPremiumGateOpen(true);
   };
+
+  const handleEnterFirebaseAdmin = useCallback(() => {
+    if (!firebaseUser || !isFirebaseAdmin) {
+      pushToast(
+        lang === 'bn'
+          ? 'অ্যাডমিন অ্যাকাউন্ট দিয়ে সাইন-ইন করা নেই।'
+          : 'Please sign in with an authorized Admin Google account.',
+        'error'
+      );
+      return;
+    }
+    setAdminGateToken('firebase-verified');
+    setAdminToken(FIREBASE_ADMIN_SESSION_TOKEN);
+    setAdminUser({
+      adminId: firebaseUser.email || 'admin',
+      displayName: firebaseUser.displayName || 'Admin',
+      role: 'superadmin',
+    });
+    setPremiumGateOpen(false);
+    navigate('adminDashboard');
+    pushToast(lang === 'bn' ? 'অ্যাডমিন প্যানেল চালু হয়েছে।' : 'Admin panel unlocked.', 'success');
+  }, [firebaseUser, isFirebaseAdmin, lang, navigate, pushToast]);
 
   // Admin on-demand screenshot proof loader
   const handleLoadPaymentProof = async (depositId: string): Promise<string | null> => {
@@ -2579,6 +2605,12 @@ function FirstPayApp() {
           <AdminLoginPage
             lang={lang}
             gateToken={adminGateToken}
+            isFirebaseAdmin={isFirebaseAdmin}
+            firebaseUserEmail={firebaseUser?.email || null}
+            onConnectFirebaseAdmin={async () => {
+              await handleGoogleSignIn();
+            }}
+            onEnterFirebaseAdmin={handleEnterFirebaseAdmin}
             onGateUnlocked={(token) => setAdminGateToken(token || null)}
             onChangeLang={setLang}
             onAuthenticated={(token, admin) => {
@@ -3181,6 +3213,12 @@ function FirstPayApp() {
       <PremiumGateModal
         open={premiumGateOpen}
         lang={lang}
+        isFirebaseAdmin={isFirebaseAdmin}
+        firebaseUserEmail={firebaseUser?.email || null}
+        onConnectFirebaseAdmin={async () => {
+          await handleGoogleSignIn();
+        }}
+        onEnterFirebaseAdmin={handleEnterFirebaseAdmin}
         onClose={() => setPremiumGateOpen(false)}
         onUnlocked={(gateToken) => {
           clearAdminSession();

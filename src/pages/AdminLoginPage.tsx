@@ -1,13 +1,28 @@
 import React, { useEffect, useState } from 'react';
-import { ArrowLeft, Crown, KeyRound, Loader2, Lock, ShieldCheck, UserCheck } from 'lucide-react';
+import {
+  ArrowLeft,
+  CheckCircle2,
+  Crown,
+  KeyRound,
+  Loader2,
+  Lock,
+  ShieldAlert,
+  ShieldCheck,
+  UserCheck,
+} from 'lucide-react';
 import { FirstPayLogoMark } from '../components/FirstPayArt';
 import { LanguageToggle } from '../components/LanguageToggle';
 import { getTranslator } from '../i18n/translations';
+import { probeAdminBackend } from '../utils/adminBackend';
 import type { AdminSessionUser, AppPage, Lang } from '../types';
 
 interface Props {
   lang: Lang;
   gateToken: string | null;
+  isFirebaseAdmin?: boolean;
+  firebaseUserEmail?: string | null;
+  onConnectFirebaseAdmin?: () => Promise<void>;
+  onEnterFirebaseAdmin?: () => void;
   onGateUnlocked: (token: string) => void;
   onChangeLang: (lang: Lang) => void;
   onAuthenticated: (token: string, admin: AdminSessionUser) => void;
@@ -17,12 +32,17 @@ interface Props {
 export const AdminLoginPage: React.FC<Props> = ({
   lang,
   gateToken,
+  isFirebaseAdmin = false,
+  firebaseUserEmail = null,
+  onConnectFirebaseAdmin,
+  onEnterFirebaseAdmin,
   onGateUnlocked,
   onChangeLang,
   onAuthenticated,
   onNavigate,
 }) => {
   const t = getTranslator(lang);
+  const [backendMode, setBackendMode] = useState<'checking' | 'server' | 'firebase'>('checking');
   const [checking, setChecking] = useState(true);
   const [needsSetup, setNeedsSetup] = useState(false);
   const [gateStep, setGateStep] = useState<1 | 2>(1);
@@ -39,7 +59,19 @@ export const AdminLoginPage: React.FC<Props> = ({
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    if (!gateToken) return;
+    let active = true;
+    void probeAdminBackend().then((res) => {
+      if (active) {
+        setBackendMode(res === 'available' ? 'server' : 'firebase');
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!gateToken || backendMode !== 'server') return;
     let active = true;
     setAdminId('');
     setPassword('');
@@ -60,7 +92,26 @@ export const AdminLoginPage: React.FC<Props> = ({
     return () => {
       active = false;
     };
-  }, [gateToken]);
+  }, [gateToken, backendMode]);
+
+  const handleFirebaseSignIn = async () => {
+    if (!onConnectFirebaseAdmin) return;
+    setGateError(null);
+    setGateBusy(true);
+    try {
+      await onConnectFirebaseAdmin();
+    } catch (err) {
+      setGateError(
+        err instanceof Error
+          ? err.message
+          : lang === 'bn'
+            ? 'Google অ্যাডমিন অ্যাকাউন্ট দিয়ে লগইন করা যায়নি।'
+            : 'Could not sign in with Google admin account.'
+      );
+    } finally {
+      setGateBusy(false);
+    }
+  };
 
   const handleVerifyTaxGate = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -80,11 +131,8 @@ export const AdminLoginPage: React.FC<Props> = ({
       const contentType = res.headers.get('content-type') || '';
       const isJson = contentType.includes('application/json');
       if (res.status === 404 || res.status === 405 || (res.ok && !isJson)) {
-        setGateError(
-          lang === 'bn'
-            ? 'অ্যাডমিন প্যানেলের সার্ভার GitHub Pages-এ চালু নেই। অ্যাডমিন প্যানেলে ঢুকতে আপনার মেইন সার্ভার লিংক ব্যবহার করুন।'
-            : 'Admin backend server is unavailable on GitHub Pages. Please open the Admin Panel from your full-stack server URL.'
-        );
+        setBackendMode('firebase');
+        setGateError(null);
         return;
       }
       const data = isJson ? await res.json().catch(() => ({})) : {};
@@ -135,11 +183,8 @@ export const AdminLoginPage: React.FC<Props> = ({
       const contentType = res.headers.get('content-type') || '';
       const isJson = contentType.includes('application/json');
       if (res.status === 404 || res.status === 405 || (res.ok && !isJson)) {
-        setGateError(
-          lang === 'bn'
-            ? 'অ্যাডমিন প্যানেলের সার্ভার GitHub Pages-এ চালু নেই। অ্যাডমিন প্যানেলে ঢুকতে আপনার মেইন সার্ভার লিংক ব্যবহার করুন।'
-            : 'Admin backend server is unavailable on GitHub Pages. Please open the Admin Panel from your full-stack server URL.'
-        );
+        setBackendMode('firebase');
+        setGateError(null);
         return;
       }
       const data = isJson ? await res.json().catch(() => ({})) : {};
@@ -252,6 +297,130 @@ export const AdminLoginPage: React.FC<Props> = ({
       setBusy(false);
     }
   };
+
+  if (backendMode === 'checking') {
+    return (
+      <div className="min-h-screen bg-[#042318] text-white flex items-center justify-center">
+        <Loader2 className="h-7 w-7 animate-spin text-emerald-400" />
+      </div>
+    );
+  }
+
+  if (backendMode === 'firebase') {
+    return (
+      <div className="min-h-screen bg-[#042318] text-white flex flex-col">
+        <header className="flex items-center justify-between px-5 sm:px-8 py-4 border-b border-emerald-900/80">
+          <button
+            type="button"
+            onClick={() => onNavigate('home')}
+            className="inline-flex items-center gap-2 text-xs font-bold text-emerald-200 hover:text-white transition-colors cursor-pointer"
+          >
+            <ArrowLeft className="h-4 w-4" />
+            {t('adminBackToSite')}
+          </button>
+          <LanguageToggle lang={lang} onChange={onChangeLang} variant="dark" />
+        </header>
+
+        <div className="flex-1 flex items-center justify-center p-4 sm:p-6">
+          <div className="w-full max-w-md rounded-3xl bg-[#073122] border border-emerald-800/80 p-6 sm:p-8 shadow-2xl space-y-5">
+            <div className="flex items-center gap-3">
+              <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-white p-1.5 shadow-md">
+                <FirstPayLogoMark className="h-9 w-9" />
+              </div>
+              <div>
+                <h1 className="font-display text-xl font-extrabold text-white leading-tight">
+                  {t('adminPortalTitle')}
+                </h1>
+                <p className="text-xs font-medium text-emerald-300">
+                  {lang === 'bn'
+                    ? 'ভেরিফায়েড Firebase অ্যাডমিন সাইন-ইন'
+                    : 'Verified Firebase Admin Sign-In'}
+                </p>
+              </div>
+            </div>
+
+            {isFirebaseAdmin ? (
+              <>
+                <div className="rounded-2xl bg-emerald-900/60 border border-emerald-700/60 p-4 flex items-start gap-3">
+                  <CheckCircle2 className="h-5 w-5 text-emerald-300 shrink-0 mt-0.5" />
+                  <div className="min-w-0">
+                    <p className="text-sm font-bold text-white">
+                      {lang === 'bn'
+                        ? 'অ্যাডমিন অ্যাকাউন্ট ভেরিফায়েড!'
+                        : 'Admin account verified'}
+                    </p>
+                    {firebaseUserEmail && (
+                      <p className="text-xs font-mono text-emerald-200 truncate mt-0.5">
+                        {firebaseUserEmail}
+                      </p>
+                    )}
+                    <p className="text-xs text-emerald-200/85 mt-1 leading-relaxed">
+                      {lang === 'bn'
+                        ? 'সরাসরি অ্যাপ থেকেই সেটিংস, পেমেন্ট নাম্বার, টাস্ক, ডিপোজিট ও উইথড্র সবকিছু পরিবর্তন করতে পারবেন।'
+                        : 'Manage settings, payment numbers, tasks, deposits, and withdrawals directly.'}
+                    </p>
+                  </div>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => onEnterFirebaseAdmin?.()}
+                  className="flex w-full items-center justify-center gap-2 rounded-2xl bg-emerald-500 px-5 py-3.5 text-sm font-extrabold text-white shadow-lg shadow-emerald-950/40 hover:bg-emerald-400 transition cursor-pointer"
+                >
+                  <ShieldCheck className="h-4.5 w-4.5" />
+                  <span>{lang === 'bn' ? 'অ্যাডমিন প্যানেলে ঢুকুন' : 'Open Admin Panel'}</span>
+                </button>
+              </>
+            ) : (
+              <>
+                <div className="rounded-2xl bg-amber-500/15 border border-amber-400/35 p-4 space-y-1.5">
+                  <p className="text-xs sm:text-sm font-semibold text-amber-100 leading-relaxed">
+                    {firebaseUserEmail
+                      ? lang === 'bn'
+                        ? 'এই Google অ্যাকাউন্টটি অ্যাডমিন হিসেবে অনুমোদিত নয়।'
+                        : 'This Google account does not have Admin permission.'
+                      : lang === 'bn'
+                        ? 'অ্যাডমিন প্যানেলে ঢুকতে আপনার অনুমোদিত Google অ্যাডমিন অ্যাকাউন্ট দিয়ে সাইন-ইন করুন।'
+                        : 'Sign in with your authorized Admin Google account to access the Admin Panel.'}
+                  </p>
+                  {firebaseUserEmail && (
+                    <p className="text-xs font-mono text-amber-200 truncate">
+                      {firebaseUserEmail}
+                    </p>
+                  )}
+                </div>
+
+                {gateError && (
+                  <div className="flex items-start gap-2 rounded-xl bg-red-500/20 border border-red-400/40 px-3.5 py-2.5 text-xs font-medium text-red-100">
+                    <ShieldAlert className="h-4 w-4 shrink-0 mt-0.5" />
+                    <span>{gateError}</span>
+                  </div>
+                )}
+
+                <button
+                  type="button"
+                  onClick={handleFirebaseSignIn}
+                  disabled={gateBusy || !onConnectFirebaseAdmin}
+                  className="flex w-full items-center justify-center gap-2 rounded-2xl bg-emerald-500 px-5 py-3.5 text-sm font-extrabold text-white shadow-lg shadow-emerald-950/40 hover:bg-emerald-400 transition disabled:opacity-60 cursor-pointer"
+                >
+                  {gateBusy ? (
+                    <Loader2 className="h-4.5 w-4.5 animate-spin" />
+                  ) : (
+                    <ShieldCheck className="h-4.5 w-4.5" />
+                  )}
+                  <span>
+                    {lang === 'bn'
+                      ? 'অ্যাডমিন Google সাইন-ইন'
+                      : 'Sign in with Admin Google'}
+                  </span>
+                </button>
+              </>
+            )}
+          </div>
+        </div>
+      </div>
+    );
+  }
 
   if (!gateToken) {
     return (

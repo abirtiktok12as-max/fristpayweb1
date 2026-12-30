@@ -56,6 +56,7 @@ import {
   MAX_PAYMENT_NUMBERS_PER_PROVIDER,
   PAYMENT_NUMBER_PROVIDERS,
 } from '../utils/paymentRotation';
+import { isFirebaseAdminSessionToken } from '../utils/adminBackend';
 import type {
   AdminAccountRecord,
   AdminActivityLog,
@@ -335,8 +336,11 @@ export const AdminDashboardPage: React.FC<Props> = ({
     setDraftSettings(settings);
   }, [settings]);
 
+  const isFirebaseSession = isFirebaseAdminSessionToken(adminToken);
+
   const loadBackendAdminData = async (overrideToken?: string) => {
     const activeToken = overrideToken || adminToken;
+    if (isFirebaseAdminSessionToken(activeToken)) return;
     const headers = { Authorization: `Bearer ${activeToken}` };
     try {
       const [accRes, logRes] = await Promise.all([
@@ -357,10 +361,10 @@ export const AdminDashboardPage: React.FC<Props> = ({
   };
 
   useEffect(() => {
-    if (tab === 'settings' || tab === 'overview') {
+    if (!isFirebaseSession && (tab === 'settings' || tab === 'overview')) {
       loadBackendAdminData();
     }
-  }, [tab, adminToken]);
+  }, [tab, adminToken, isFirebaseSession]);
 
   // Derived Overview Metrics
   const approvedDeposits = deposits.filter((d) => d.status === 'approved');
@@ -3520,6 +3524,24 @@ export const AdminDashboardPage: React.FC<Props> = ({
                 </div>
               </section>
 
+              {isFirebaseSession ? (
+                <section className="fp-surface-card p-5 space-y-2 border border-emerald-200 bg-emerald-50/50">
+                  <div className="flex items-center gap-2">
+                    <ShieldCheck className="h-4.5 w-4.5 text-emerald-600" />
+                    <h2 className="font-display text-base font-bold text-[#064E3B]">
+                      {lang === 'bn'
+                        ? 'ভেরিফায়েড Firebase অ্যাডমিন সেশন'
+                        : 'Verified Firebase Admin Session'}
+                    </h2>
+                  </div>
+                  <p className="text-xs text-slate-600 leading-relaxed">
+                    {lang === 'bn'
+                      ? 'আপনি সরাসরি অনুমোদিত Google অ্যাডমিন অ্যাকাউন্ট দিয়ে লগইন আছেন। সব সেটিংস, পেমেন্ট নাম্বার, টাস্ক, ডিপোজিট ও উইথড্র এখান থেকেই পরিবর্তন করা যাবে। নতুন অ্যাডমিন যোগ বা বাতিল করতে উপরের Admin Emails অংশটি ব্যবহার করুন।'
+                      : 'You are signed in with a verified Admin Google account. All settings, payment numbers, tasks, deposits, and withdrawals can be updated right here. Manage authorized admins using the Admin Emails section above.'}
+                  </p>
+                </section>
+              ) : (
+                <>
               <form onSubmit={handlePasswordChange} className="fp-surface-card p-5 space-y-3">
                 <div className="flex items-center justify-between gap-2">
                   <div className="flex items-center gap-2">
@@ -3652,6 +3674,8 @@ export const AdminDashboardPage: React.FC<Props> = ({
                   ))}
                 </div>
               </section>
+                </>
+              )}
             </div>
           )}
         </main>
